@@ -2,7 +2,8 @@
 import { supabase } from "./supabase";
 
 const API_BASE =
-  import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+  import.meta.env.VITE_API_URL ||
+  "https://taskflow-backend-sm9e.onrender.com/api";
 
 async function request(path, options = {}) {
   // Get the currently logged-in user's session
