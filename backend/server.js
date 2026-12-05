@@ -9,56 +9,103 @@ import { supabase, supabaseAuth } from "./supabase.js";
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Allowed frontend websites
+// ======================================
+// 1. ALLOWED FRONTEND WEBSITES
+// ======================================
+
 const allowedOrigins = [
   "http://localhost:5173",
-  "https://bucolic-scone-e89d31.netlify.app"
+  "https://bucolic-scone-e89d31.netlify.app",
+  "https://sandy-coder22.github.io"
 ];
 
+// Add any additional frontend origin from Render
 if (process.env.CLIENT_ORIGIN) {
-  allowedOrigins.push(process.env.CLIENT_ORIGIN.replace(/\/$/, ""));
+  const clientOrigin = process.env.CLIENT_ORIGIN.replace(/\/$/, "");
+
+  if (!allowedOrigins.includes(clientOrigin)) {
+    allowedOrigins.push(clientOrigin);
+  }
 }
 
-// CORS configuration
+// ======================================
+// 2. CORS CONFIGURATION
+// ======================================
+
 const corsOptions = {
   origin: function (origin, callback) {
+    // Allow requests without an Origin header
     if (!origin || allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
 
+    console.log("Blocked CORS origin:", origin);
+
     return callback(new Error("Origin not allowed by CORS"));
   },
-  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization"],
+
+  methods: [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "OPTIONS"
+  ],
+
+  allowedHeaders: [
+    "Content-Type",
+    "Authorization"
+  ],
+
   credentials: true,
   optionsSuccessStatus: 204
 };
 
+// Apply CORS before routes and authentication
 app.use(cors(corsOptions));
 
 // Handle JSON requests
 app.use(express.json({ limit: "1mb" }));
 
-// Health check
-app.get("/api/health", async (_req, res) => {
-  const { error } = await supabase
-    .from("tasks")
-    .select("id", { head: true, count: "exact" });
+// ======================================
+// 3. HEALTH CHECK
+// ======================================
 
-  if (error) {
+app.get("/api/health", async (_req, res) => {
+  try {
+    const { error } = await supabase
+      .from("tasks")
+      .select("id", { head: true, count: "exact" });
+
+    if (error) {
+      console.error("Supabase health check error:", error.message);
+
+      return res.status(500).json({
+        status: "error",
+        message: "Supabase connection failed."
+      });
+    }
+
+    return res.json({
+      status: "ok",
+      message: "TaskFlow API and Supabase are connected"
+    });
+
+  } catch (error) {
+    console.error("Health check error:", error.message);
+
     return res.status(500).json({
       status: "error",
-      message: "Supabase connection failed."
+      message: "Health check failed."
     });
   }
-
-  res.json({
-    status: "ok",
-    message: "TaskFlow API and Supabase are connected"
-  });
 });
 
-// Verify Supabase login token
+// ======================================
+// 4. SUPABASE USER AUTHENTICATION
+// ======================================
+
 async function authenticateUser(req, res, next) {
   try {
     const authHeader = req.headers.authorization;
@@ -83,7 +130,9 @@ async function authenticateUser(req, res, next) {
     }
 
     req.user = user;
+
     next();
+
   } catch (error) {
     console.error("Authentication error:", error.message);
 
@@ -93,46 +142,91 @@ async function authenticateUser(req, res, next) {
   }
 }
 
-// Protected task routes
-app.use("/api/tasks", authenticateUser, tasksRouter);
+// ======================================
+// 5. TASK ROUTES
+// ======================================
 
-// Projects route
-app.get("/api/projects", authenticateUser, async (req, res) => {
-  const { data, error } = await supabase
-    .from("tasks")
-    .select("project")
-    .eq("user_id", req.user.id);
+app.use(
+  "/api/tasks",
+  authenticateUser,
+  tasksRouter
+);
 
-  if (error) {
-    return res.status(500).json({
-      error: "Could not load projects."
-    });
+// ======================================
+// 6. PROJECTS ROUTE
+// ======================================
+
+app.get(
+  "/api/projects",
+  authenticateUser,
+  async (req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from("tasks")
+        .select("project")
+        .eq("user_id", req.user.id);
+
+      if (error) {
+        console.error("Projects error:", error.message);
+
+        return res.status(500).json({
+          error: "Could not load projects."
+        });
+      }
+
+      const projects = [
+        ...new Set(
+          (data || [])
+            .map((row) => row.project)
+            .filter(Boolean)
+        )
+      ].sort();
+
+      return res.json(projects);
+
+    } catch (error) {
+      console.error("Projects route error:", error.message);
+
+      return res.status(500).json({
+        error: "Something went wrong while loading projects."
+      });
+    }
   }
+);
 
-  const projects = [
-    ...new Set((data || []).map((row) => row.project).filter(Boolean))
-  ].sort();
+// ======================================
+// 7. UNKNOWN API ROUTES
+// ======================================
 
-  res.json(projects);
-});
-
-// API not found
 app.use("/api", (_req, res) => {
   res.status(404).json({
     error: "API route not found"
   });
 });
 
-// Error handler
-app.use((err, _req, res, _next) => {
-  console.error(err);
+// ======================================
+// 8. GLOBAL ERROR HANDLER
+// ======================================
 
-  res.status(500).json({
+app.use((err, _req, res, _next) => {
+  console.error("Server error:", err.message);
+
+  if (err.message === "Origin not allowed by CORS") {
+    return res.status(403).json({
+      error: "This website is not allowed to access TaskFlow."
+    });
+  }
+
+  return res.status(500).json({
     error: "Something went wrong on the server."
   });
 });
 
-// Start server
+// ======================================
+// 9. START SERVER
+// ======================================
+
 app.listen(PORT, () => {
   console.log(`TaskFlow API running on port ${PORT}`);
+  console.log("Allowed frontend origins:", allowedOrigins);
 });
